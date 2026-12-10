@@ -44,6 +44,45 @@ def assert_status_events(deployment_name: str, events: List[str]):
 
 
 class TestCreateDeployment:
+    async def test_create_deployment_handles_independent_created_by_and_updated_by(
+        self,
+        hosted_api_client,
+        flow,
+        monkeypatch,
+    ):
+        from prefect.server.api import dependencies
+
+        created_by = schemas.core.CreatedBy(
+            id=uuid4(), type="USER", display_value="creator"
+        )
+        updated_by = schemas.core.UpdatedBy(
+            id=uuid4(), type="USER", display_value="updater"
+        )
+
+        # created_by present, updated_by None -> must not raise AttributeError
+        monkeypatch.setattr(dependencies, "get_created_by", lambda *a, **kw: created_by)
+        monkeypatch.setattr(dependencies, "get_updated_by", lambda *a, **kw: None)
+        data = DeploymentCreate(
+            name="Created Only Deployment",
+            flow_id=flow.id,
+        ).model_dump(mode="json")
+        response = await hosted_api_client.post("/deployments/", json=data)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["created_by"]["display_value"] == "creator"
+        assert response.json()["updated_by"] is None
+
+        # created_by None, updated_by present -> must preserve updated_by
+        monkeypatch.setattr(dependencies, "get_created_by", lambda *a, **kw: None)
+        monkeypatch.setattr(dependencies, "get_updated_by", lambda *a, **kw: updated_by)
+        data = DeploymentCreate(
+            name="Updated Only Deployment",
+            flow_id=flow.id,
+        ).model_dump(mode="json")
+        response = await hosted_api_client.post("/deployments/", json=data)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["created_by"] is None
+        assert response.json()["updated_by"]["display_value"] == "updater"
+
     async def test_create_oldstyle_deployment(
         self,
         session,
